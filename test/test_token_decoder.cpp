@@ -275,6 +275,39 @@ TEST(StripTokenDecoderTest, TestUnicodeContent) {
   EXPECT_EQ(decoder2.decode(tokens), expected);
 }
 
+TEST(StripTokenDecoderTest, TestPartialUtf8) {
+  // A token cut in the middle of a character is passed through, not rejected.
+  StripTokenDecoder decoder(" ", 1, 1);
+  std::vector<std::string> tokens = {"\xE9", " \xE9\x8F", "a\xF0\x9F "};
+  std::vector<std::string> expected = {"\xE9", "\xE9\x8F", "a\xF0\x9F"};
+  EXPECT_EQ(decoder.decode(tokens), expected);
+}
+
+// The SentencePiece chain that byte-fallback tokenizers (Llama 2, Mistral,
+// Cohere Transcribe) use: streaming stops mid-character all the time.
+TEST(SequenceTokenDecoderTest, TestByteFallbackIncompleteCharacter) {
+  std::vector<TokenDecoder::Ptr> chain;
+  chain.emplace_back(new ReplaceTokenDecoder("\xE2\x96\x81", " "));
+  chain.emplace_back(new ByteFallbackTokenDecoder());
+  chain.emplace_back(new FuseTokenDecoder());
+  chain.emplace_back(new StripTokenDecoder(" ", 1, 0));
+  SequenceTokenDecoder decoder(std::move(chain));
+
+  std::vector<std::string> result;
+  ASSERT_NO_THROW(result = decoder.decode({"<0xE9>"}));
+  EXPECT_EQ(result, std::vector<std::string>{"\xE9"});
+  ASSERT_NO_THROW(
+      result = decoder.decode(
+          {"\xE2\x96\x81"
+           "a",
+           "<0xE9>",
+           "<0x8F>"}));
+  EXPECT_EQ(result, std::vector<std::string>{"a\xE9\x8F"});
+  EXPECT_EQ(
+      decoder.decode({"\xE2\x96\x81", "<0xE9>", "<0x8F>", "<0xA1>"}),
+      std::vector<std::string>{"\xE9\x8F\xA1"});
+}
+
 TEST(TokenDecoderConfigTest, TestStripConfig) {
   nlohmann::json config = {
       {"type", "Strip"}, {"content", "_"}, {"start", 1}, {"stop", 0}};
