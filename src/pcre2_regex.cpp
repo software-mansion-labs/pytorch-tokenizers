@@ -17,11 +17,21 @@ Error Pcre2Regex::compile(const std::string& pattern) {
   int error_code;
   PCRE2_SIZE error_offset;
 
+  // Enable Unicode support and UTF-8 mode
+  uint32_t options = PCRE2_UCP | PCRE2_UTF;
+  // HF tokenizers runs on Oniguruma, where [a&&[^b]] is a class
+  // intersection. Without this option PCRE2 reads "&&[^b]]" as literal text.
+  // It also lets "[" nest inside a class, as Oniguruma does, so it is only
+  // turned on for the patterns that need it.
+  if (pattern.find("&&") != std::string::npos) {
+    options |= PCRE2_ALT_EXTENDED_CLASS;
+  }
+
   // Compile the pattern
   regex_ = pcre2_compile(
       reinterpret_cast<PCRE2_SPTR>(pattern.c_str()),
       pattern.length(),
-      PCRE2_UCP | PCRE2_UTF, // Enable Unicode support and UTF-8 mode
+      options,
       &error_code,
       &error_offset,
       nullptr);

@@ -63,19 +63,40 @@ std::string IRegex::escape(const std::string& input) {
   return result;
 }
 
-Result<std::unique_ptr<IRegex>> create_regex(const std::string& pattern) {
-  // Try RE2 first
+static Result<std::unique_ptr<IRegex>> create_re2_regex(
+    const std::string& pattern) {
   auto re2 = std::make_unique<Re2Regex>();
-  auto err = re2->compile("(" + pattern + ")");
+  if (re2->compile("(" + pattern + ")") != Error::Ok) {
+    return tokenizers::Error::RegexFailure;
+  }
+  return static_cast<std::unique_ptr<IRegex>>(std::move(re2));
+}
 
-  if (err == Error::Ok) {
-    return static_cast<std::unique_ptr<IRegex>>(std::move(re2));
+Result<std::unique_ptr<IRegex>> create_regex(const std::string& pattern) {
+  auto fallback = get_fallback_regex();
+
+  // RE2 has no class intersection: it accepts [[\p{P}]&&[^.]] but reads
+  // "&&[^.]]" as literal text, so the pattern silently matches something else.
+  // Send these to the fallback (PCRE2) first.
+  const bool intersection = pattern.find("&&") != std::string::npos &&
+      fallback != default_create_fallback_regex;
+  if (intersection) {
+    auto res = fallback(pattern);
+    if (res.ok()) {
+      return res;
+    }
   }
 
-  auto fallback = get_fallback_regex();
-  auto res = fallback(pattern);
-  if (res.ok()) {
-    return res;
+  auto re2 = create_re2_regex(pattern);
+  if (re2.ok()) {
+    return re2;
+  }
+
+  if (!intersection) {
+    auto res = fallback(pattern);
+    if (res.ok()) {
+      return res;
+    }
   }
   // Asking the pointer, not the build flags, keeps the advice right under both
   // build systems: only CMake defines SUPPORT_REGEX_LOOKAHEAD, while buck links

@@ -104,3 +104,38 @@ TEST_F(RegexTest, ComplexPatternWithNegativeLookahead) {
       text.substr(matches[5].start, matches[5].end - matches[5].start),
       " test");
 }
+
+// HF tokenizers' regexes run on Oniguruma, where && inside a class is an
+// intersection. Cohere Transcribe's normalizer uses one to strip punctuation
+// except dots.
+TEST_F(RegexTest, ClassIntersection) {
+  const std::string text =
+      "what's \xC2\xAB"
+      "bonjour\xC2\xBB 3.5";
+  auto strip = [&](const std::string& pattern) {
+    auto regex = TK_UNWRAP_THROW(create_regex(pattern));
+    EXPECT_NE(dynamic_cast<Pcre2Regex*>(regex.get()), nullptr);
+    std::string out;
+    size_t last = 0;
+    for (const auto& m : regex->find_all(text)) {
+      out += text.substr(last, m.start - last);
+      last = m.end;
+    }
+    return out + text.substr(last);
+  };
+
+  EXPECT_EQ(strip("[[\\p{P}]&&[^.]]"), "whats bonjour 3.5");
+  EXPECT_EQ(
+      strip(
+          "[[\\p{C}\\p{P}\\p{S}]&&[^.]]|\\.(?![\\p{Nd}\\p{No}])|(?<![\\p{Nd}\\p{No}])\\."),
+      "whats bonjour 3.5");
+}
+
+// A literal "&&" outside a class keeps matching itself.
+TEST_F(RegexTest, LiteralAmpersands) {
+  auto regex = TK_UNWRAP_THROW(create_regex("a&&b"));
+  auto matches = regex->find_all("x a&&b y");
+  ASSERT_EQ(matches.size(), 1);
+  EXPECT_EQ(matches[0].start, 2);
+  EXPECT_EQ(matches[0].end, 6);
+}
