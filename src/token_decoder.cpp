@@ -254,46 +254,34 @@ StripTokenDecoder::StripTokenDecoder(
 
 std::vector<std::string> StripTokenDecoder::decode(
     const std::vector<std::string>& tokens) const {
+  // Match the content's UTF-8 bytes instead of decoding each token into code
+  // points. ByteFallback turns <0xNN> into a raw byte, so a token can end in
+  // the middle of a character while a caller streams tokens one at a time;
+  // decoding it would throw "invalid character". The bytes of a valid UTF-8
+  // character never occur inside another character, so for valid input the
+  // result is the same.
+  const std::string content = unicode_cpt_to_utf8(content_);
+  const size_t len = content.size();
+
   std::vector<std::string> decoded_tokens;
   decoded_tokens.reserve(tokens.size());
 
   for (const auto& token : tokens) {
-    const auto cpts = unicode_cpts_from_utf8(token); // Convert to code points
-    const size_t total_cpts = cpts.size();
-
-    size_t start_cut = 0;
-    // Strip from start
-    // Iterate over code points up to start_ or the size of cpts
-    for (size_t i = 0; i < start_ && i < total_cpts; ++i) {
-      if (cpts[i] == content_) {
-        start_cut = i + 1;
-      } else {
-        break; // Stop stripping if a non-content char is found
-      }
+    size_t begin = 0;
+    for (size_t i = 0; i < start_ && token.size() - begin >= len &&
+         token.compare(begin, len, content) == 0;
+         ++i) {
+      begin += len;
     }
 
-    size_t stop_cut = total_cpts;
-    // Strip from stop
-    // Iterate over code points up to stop_ or until stop_cut_cpts reaches
-    // start_cut_cpts
-    for (size_t i = 0; i < stop_ && stop_cut > start_cut; ++i) {
-      size_t index = total_cpts - 1 - i;
-      if (cpts[index] == content_) {
-        stop_cut = index;
-      } else {
-        break; // Stop stripping if a non-content char is found
-      }
+    size_t end = token.size();
+    for (size_t i = 0; i < stop_ && end - begin >= len &&
+         token.compare(end - len, len, content) == 0;
+         ++i) {
+      end -= len;
     }
 
-    if (start_cut >= stop_cut) {
-      decoded_tokens.push_back("");
-    } else {
-      std::string new_token_str;
-      for (size_t i = start_cut; i < stop_cut; ++i) {
-        new_token_str += unicode_cpt_to_utf8(cpts[i]);
-      }
-      decoded_tokens.push_back(new_token_str);
-    }
+    decoded_tokens.push_back(token.substr(begin, end - begin));
   }
   return decoded_tokens;
 }
